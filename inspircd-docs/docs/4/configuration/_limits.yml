@@ -32,6 +32,12 @@ attributes:
   default: '300'
   description: |-
     The maximum length of a kick message.
+- name: maxline
+  type: Number
+  required: false
+  default: '512'
+  description: |-
+    The maximum length of a line that can be received from a client.
 - name: maxmodes
   type: Number
   required: false
@@ -76,6 +82,7 @@ example: |-
           maxhost="64"
           maxkey="30"
           maxkick="300"
+          maxline="512"
           maxmodes="20"
           maxnick="30"
           maxquit="300"
