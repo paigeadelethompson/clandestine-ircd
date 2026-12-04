@@ -1,0 +1,65 @@
+name: anticaps
+
+description: |-
+  This module adds channel mode `B` (anticaps) which allows channels to block messages which are excessively capitalised.
+
+configuration:
+- name: anticaps
+  description: |-
+    The `<anticaps>` tag defines settings about how the anticaps module should behave. This tag can only be defined once.
+  attributes:
+  - name: message
+    type: Text
+    required: false
+    default: Your message exceeded the %percent%%% upper case character threshold for %channel%
+    description: |-
+      The message to use when punishing users that hit the upper case character threshold.
+  - name: lowercase
+    type: Text
+    required: false
+    default: abcdefghijklmnopqrstuvwxyz
+    description: |-
+      A list of characters to treat as lower case letters.
+  - name: uppercase
+    type: Text
+    required: false
+    default: ABCDEFGHIJKLMNOPQRSTUVWXYZ
+    description: |-
+      A list of characters to treat as upper case letters.
+  details: |-
+    The message field can contain any of the following template variables:
+
+    Variable      | Description
+    ------------- | -----------
+    %channel%     | The name of the channel the mode is set on.
+    %lower%       | The number of lower case characters.
+    %minlen%      | The minimum length from the mode value.
+    %percent%     | The percentage from the mode value.
+    %punctuation% | The number of punctuation (non upper or lower) characters.
+    %upper%       | The number of upper case characters.
+
+  example: |-
+    ```xml
+    <anticaps message="Your message exceeded the %percent%%% upper case character threshold for %channel%"
+              lowercase="abcdefghijklmnopqrstuvwxyz"
+              uppercase="ABCDEFGHIJKLMNOPQRSTUVWXYZ">
+    ```
+
+chmodes:
+  chars:
+  - name: anticaps
+    char: B
+    type: Parameter
+    syntax: '{ban|block|mute|kick|kickban}:<minlen>:<percent>'
+    usable_by: Channel operators
+    description: |-
+      Enables blocking excessively capitalised messages.
+  example:
+  - description: |-
+      Kicks users who send a message which is longer than five characters and is more than 75% capital letters
+    text: |-
+      /MODE #channel +B kick:5:75
+
+exemptions:
+- name: anticaps
+  description: Allows exempted users to send overly capitalised messages.

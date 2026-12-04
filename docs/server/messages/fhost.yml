@@ -1,0 +1,31 @@
+name: FHOST
+source: uid
+syntax:
+  fields:
+    display-host: The new displayed hostname of the source user.
+    real-host: The new real hostname of the source user.
+  text:
+  - <display-host>
+  - <display-host>|{*} <real-host>|{*}
+description: |-
+  Changes the hostname of the source user to the specified value.
+example:
+- description: |-
+    Changes the displayed hostname of 36DAAAAAA to example.com
+  text: |-
+    :36DAAAAAA FHOST example.com
+- description: |-
+    [**1206+**] Changes the displayed hostname of 36DAAAAAA to example.com
+  text: |-
+    :36DAAAAAA FHOST example.com *
+- description: |-
+    [**1206+**] Changes the real hostname of 36DAAAAAA to example.com
+  text: |-
+    :36DAAAAAA FHOST * example.com
+- description: |-
+    [**1206+**] Changes the displayed and real hostname of 36DAAAAAA to example.com
+  text: |-
+    :36DAAAAAA FHOST example.com example.com
+history:
+  1206: |-
+    Support for changing the real hostname was added.

@@ -1,0 +1,42 @@
+name: xline_db
+
+description: |-
+  This module allows X-lines to be saved and reloaded on restart.
+
+configuration:
+- name: xlinedb
+  description: |-
+    The `<xlinedb>` tag defines settings about how the xline_db module should behave. This tag can only be defined once.
+  attributes:
+  - name: filename
+    type: Text
+    required: false
+    default: xline.db
+    description: |-
+      The location to read/write the X-line database from.
+  - name: saveperiod
+    type: Duration
+    required: false
+    default: 5s
+    description: |-
+      The time period between attempts to check whether the X-line database needs to be written.
+  - name: backoff
+    type: Number
+    required: false
+    default: 0s
+    description: |-
+      The value to multiply the saveperiod by every time a save fails. When the save succeeds the period will be reset.
+  - name: maxbackoff
+    type: Duration
+    required: false
+    default: 120 * `<xlinedb:backoff>`
+    description: |-
+      The maximum write period that should be allowed even if incremental backoff is enabled.
+  details: ""
+  example: |-
+    ```xml
+    <xlinedb filename="xline.db"
+             saveperiod="5s"
+             backoff="2"
+             maxbackoff="5m">
+    ```

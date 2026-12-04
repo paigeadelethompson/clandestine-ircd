@@ -1,0 +1,48 @@
+name: Deploy the docs site
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+  pages: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+            sudo apt-get install python3-pip python3-setuptools python3-wheel --assume-yes --install-recommends
+
+      - name: Create the Python virtual environment
+        run: |
+            python3 -mvenv venv
+            source ./venv/bin/activate
+            pip3 install --requirement requirements.txt .
+
+      - name: Build the docs site
+        run: |
+          source ./venv/bin/activate
+          mkdocs build
+
+      - name: Upload docs site artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: ./site
+
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v6
+
+      - name: Deploy docs site to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
