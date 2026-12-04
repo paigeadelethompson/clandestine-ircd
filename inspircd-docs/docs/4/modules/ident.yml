@@ -1,0 +1,68 @@
+name: ident
+
+description: |-
+  This module allows the usernames of users to be looked up using the [RFC 1413 Identification Protocol](https://www.ietf.org/rfc/rfc1413.txt). This mostly not necessary but can be useful for shared hosts where many users may be connecting from one IP address as it allows you to ban specific users without banning the entire provider.
+
+configuration:
+- name: connect
+  description: |-
+    This module extends [the core `<connect>` tags](/4/configuration#connect) with the following fields:
+  extends: true
+  attributes:
+  - name: useident
+    type: Boolean
+    required: false
+    default: 'Yes'
+    description: |-
+      Whether to try to look up the real username of users in this class using the RFC 1413 identification protocol.
+  - name: requireident
+    type: Boolean
+    required: false
+    default: 'No'
+    description: |-
+      Whether users must have responded to a ident lookup to be assigned to this class.
+  details: ""
+  example: |-
+    Disables ident lookups for users in the WebChat class:
+
+    ```xml
+    <connect name="WebChat"
+             ...
+             useident="no">
+    ```
+
+    Requires users connecting from 192.0.2.0/24 to respond to ident lookups to be assigned to the BNC class:
+
+    ```xml
+    <connect name="BNC"
+             allow="192.0.2.0/24"
+             ...
+             requireident="yes">
+    ```
+- name: ident
+  description: |-
+    The `<ident>` tag defines settings about how the ident module should behave. This tag can only be defined once.
+  attributes:
+  - name: prefixunqueried
+    type: Boolean
+    required: false
+    default: 'No'
+    description: |-
+      Whether to prefix the usernames of users in classes with ident lookups disabled.
+  - name: timeout
+    type: Duration
+    required: false
+    default: 5s
+    description: |-
+      The duration to timeout ident lookups after.
+  details: ""
+  example: |-
+    ```xml
+    <ident prefixunqueried="no"
+           timeout="5s">
+    ```
+
+special_notes: |-
+  If you are also using [the gateway module](/4/modules/gateway) you should disable ident lookups for your WebIRC gateway.
+
+  It is recommended that you only enable ident lookups for hosts that you know are shared as performing ident lookups makes connecting to a server slower.

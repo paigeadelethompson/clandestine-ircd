@@ -1,0 +1,31 @@
+name: FIDENT
+source: uid
+syntax:
+  fields:
+    display-user: The new displayed username of the source user.
+    real-user: The new real username of the source user.
+  text:
+  - <display-user>
+  - <display-user>|{*} <real-user>|{*}
+description: |-
+  Changes the username of the source user to the specified value.
+example:
+- description: |-
+    Changes the displayed username of 36DAAAAAA to wibble
+  text: |-
+    :36DAAAAAA FIDENT wibble
+- description: |-
+    [**1206+**] Changes the displayed username of 36DAAAAAA to wibble
+  text: |-
+    :36DAAAAAA FIDENT wibble *
+- description: |-
+    [**1206+**] Changes the real username of 36DAAAAAA to wibble
+  text: |-
+    :36DAAAAAA FIDENT * wibble
+- description: |-
+    [**1206+**] Changes the displayed and real username of 36DAAAAAA to wibble
+  text: |-
+    :36DAAAAAA FIDENT wibble wibble
+history:
+  1206: |-
+    Support for changing the real username was added.

@@ -1,0 +1,12 @@
+.*
+*.diff
+*.egg-info
+*.pyc
+build
+dist
+venv
+site
+
+!.git*
+!.mailmap
+!.yamllint

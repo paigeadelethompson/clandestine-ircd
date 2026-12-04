@@ -1,0 +1,119 @@
+name: account
+
+description: |-
+  This module adds support for user accounts.
+
+configuration:
+- name: connect
+  description: |-
+    This module extends [the core `<connect>` tags](/4/configuration#connect) with the following fields:
+  extends: true
+  attributes:
+  - name: requireaccount
+    type: Text
+    required: false
+    default: 'No'
+    description: |-
+      Whether users must be logged into a services account to use this class.
+  details: |-
+    The requireaccount field should be set to one of the following values:
+
+    Value   | Description
+    ------- | -----------
+    nick    | A user must be logged into their nickname to use this class.
+    no      | An account is not required to use this class.
+    yes     | A user must be logged into an account to use this class.
+  example: |-
+    Requires users to be logged into a services account to be assigned to the Authenticated class:
+
+    ```xml
+    <connect name="Authenticated"
+             ...
+             requireaccount="yes">
+    ```
+- name: [oper, type]
+  description: |-
+    This module extends the core [`<oper>`](/4/configuration#oper) and [`<type>`](/4/configuration#type) tags with the following fields:
+  extends: true
+  attributes:
+  - name: account
+    type: Text
+    required: false
+    default: null
+    description: |-
+      If defined then a space-delimited list of user account names or account identifiers to check against this server operator's account.
+  example: |-
+    Requires Sadie to be logged into the user account with the name Sadie or identifier 1234567890 in order to log in to their server operator account:
+
+    ```xml
+    <oper name="Sadie"
+          ...
+          account="Sadie 1234567890">
+    ```
+
+    Requires server operators of type NetAdmin to be logged into the user account with the name Sadie or identifier 1234567890 in order to log in to their server operator account:
+
+    ```xml
+    <type name="NetAdmin"
+          ...
+          account="Sadie 1234567890">
+    ```
+
+chmodes:
+  chars:
+  - name: reginvite
+    char: R
+    type: Switch
+    syntax: null
+    usable_by: Channel operators
+    description: |-
+      Prevents users who are not logged into a services account from joining the channel.
+  - name: regmoderated
+    char: M
+    type: Switch
+    syntax: null
+    usable_by: Channel operators
+    description: |-
+      Prevents users who are not logged into a services account from speaking in the channel.
+  example: ""
+
+umodes:
+  chars:
+  - name: regdeaf
+    char: R
+    type: Switch
+    syntax: null
+    usable_by: Anyone
+    description: |-
+      Prevents users who are not logged into a services account from messaging the user.
+  example: ""
+
+exemptions:
+- name: regmoderated
+  description: Allows exempted users to send messages to the channel without being logged in.
+
+extbans:
+  description: ""
+  chars:
+  - name: account
+    char: R
+    type: Matching
+    syntax: <pattern>
+    description: Checks whether users are logged into a services account matching &lt;pattern&gt;.
+  - name: unauthed
+    char: U
+    type: Matching
+    syntax: <pattern>
+    description: Checks whether users matching &lt;pattern&gt; are *not* logged into a services account.
+  example:
+  - description: |-
+      Bans users logged into the services account named Soni
+    text: |-
+      /MODE #channel +b account:Soni
+  - description: |-
+      Bans users matching `*!*@example.com` that are not logged into a services account
+    text: |-
+      /MODE #channel +b unauthed:*!*@example.com
+
+special_notes: |-
+  If you have a user on your [accept list](/4/modules/callerid/#commands) they will be exempt from user mode `R` (regdeaf).
