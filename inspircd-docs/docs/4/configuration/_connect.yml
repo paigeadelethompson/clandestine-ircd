@@ -13,13 +13,13 @@ attributes:
   required: false
   default: null
   description: |-
-    A glob pattern or CIDR range for an IP address which is allowed to connect to the server. If this is defined then `deny` (below) MUST NOT be defined.
+    A space-delimited list of glob patterns or CIDR ranges to match against the connecting user's IP address or real hostname. If this is defined then `deny` (below) MUST NOT be defined. When `resolvehostnames` is enabled, include both the IP/CIDR and the expected hostname: the IP matches first while the hostname is unresolved, then after hostname resolution the connect classes are re-evaluated and the resolved hostname must also be listed in the `allow` (or `deny`) of the class you want the user to match, or the user will fall through to a later class (such as one with `allow="*"` or `deny="*"`) or remain unmatched.
 - name: deny
   type: Text
   required: false
   default: null
   description: |-
-    A glob pattern or CIDR range for an IP address which is banned from connecting to the server. If this is defined then `allow` (above) MUST NOT be defined.
+    A space-delimited list of glob patterns or CIDR ranges to match against the connecting user's IP address or real hostname. If this is defined then `allow` (above) MUST NOT be defined. When `resolvehostnames` is enabled, include both the IP/CIDR and the expected hostname: the IP matches first while the hostname is unresolved, then after hostname resolution the connect classes are re-evaluated and the resolved hostname must also be listed in the `allow` (or `deny`) of the class you want the user to match, or the user will fall through to a later class (such as one with `allow="*"` or `deny="*"`) or remain unmatched.
 - name: commandrate
   type: Number
   required: false
