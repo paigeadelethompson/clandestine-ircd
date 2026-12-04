@@ -250,6 +250,8 @@ namespace OpenSSL
 			SSL_set_connect_state(sess); // Act as client
 			return sess;
 		}
+
+		SSL_CTX* Get() { return ctx; }
 	};
 
 	class Profile final
@@ -278,6 +280,9 @@ namespace OpenSSL
 		/** Rough max size of records to send
 		 */
 		const unsigned int outrecsize;
+
+		/** SNI host patterns this profile matches (empty = default profile). */
+		std::vector<std::string> snipatterns;
 
 		static int error_callback(const char* str, size_t len, void* u)
 		{
@@ -336,6 +341,14 @@ namespace OpenSSL
 			, allowrenego(tag->getBool("renegotiation")) // Disallow by default
 			, outrecsize(tag->getNum<unsigned int>("outrecsize", 2048, 512, 16384))
 		{
+			StringSplitter snistream(tag->getString("sni"));
+			for (std::string pattern; snistream.GetToken(pattern); )
+			{
+				for (auto& c : pattern)
+					c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+				snipatterns.push_back(std::move(pattern));
+			}
+
 			StringSplitter hashstream(tag->getString("hash", "sha256", 1));
 			for (std::string hash; hashstream.GetToken(hash); )
 			{
@@ -433,6 +446,34 @@ namespace OpenSSL
 		const std::vector<const EVP_MD*> GetDigests() { return digests; }
 		bool AllowRenegotiation() const { return allowrenego; }
 		unsigned int GetOutgoingRecordSize() const { return outrecsize; }
+		bool IsDefault() const { return snipatterns.empty(); }
+		const std::vector<std::string>& GetSNIPatterns() const { return snipatterns; }
+		Context& GetServerContext() { return ctx; }
+
+		bool MatchesSNI(std::string_view host) const
+		{
+			std::string lowerhost(host);
+			for (auto& c : lowerhost)
+				c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+			for (const auto& pattern : snipatterns)
+			{
+				if (pattern == lowerhost)
+					return true;
+
+				if (pattern.length() > 2 && pattern[0] == '*' && pattern[1] == '.')
+				{
+					// Match *.example.com against foo.example.com (single label before suffix).
+					const std::string suffix = pattern.substr(1); // ".example.com"
+					if (lowerhost.length() > suffix.length() && lowerhost.compare(lowerhost.length() - suffix.length(), suffix.length(), suffix) == 0)
+					{
+						const size_t prefixlen = lowerhost.length() - suffix.length();
+						if (lowerhost.find('.') == prefixlen)
+							return true;
+					}
+				}
+			}
+			return false;
+		}
 	};
 
 	class Certificate final
@@ -582,6 +623,7 @@ class OpenSSLIOHook final
 private:
 	SSL* sess;
 	bool data_to_write = false;
+	OpenSSL::Profile* active_profile;
 
 	// Returns 1 if handshake succeeded, 0 if it is still in progress, -1 if it failed
 	int Handshake(StreamSocket* user)
@@ -710,9 +752,10 @@ private:
 	}
 
 public:
-	OpenSSLIOHook(const std::shared_ptr<IOHookProvider>& hookprov, StreamSocket* sock, SSL* session)
+	OpenSSLIOHook(const std::shared_ptr<IOHookProvider>& hookprov, StreamSocket* sock, SSL* session, OpenSSL::Profile& default_profile)
 		: TLS::IOHook(hookprov)
 		, sess(session)
+		, active_profile(&default_profile)
 	{
 		// Create BIO instance and store a pointer to the socket in it which will be used by the read and write functions
 		BIO* bio = BIO_new(biomethods);
@@ -723,6 +766,8 @@ public:
 		sock->AddIOHook(this);
 		Handshake(sock);
 	}
+
+	void SetActiveProfile(OpenSSL::Profile& profile) { active_profile = &profile; }
 
 	void OnStreamSocketClose(StreamSocket* user) override
 	{
@@ -875,7 +920,7 @@ public:
 		return true;
 	}
 
-	OpenSSL::Profile& GetProfile();
+	OpenSSL::Profile& GetProfile() { return *active_profile; }
 };
 
 static void StaticSSLInfoCallback(const SSL* ssl, int where, int rc)
@@ -933,13 +978,47 @@ static int OpenSSL::BIOMethod::read(BIO* bio, char* buffer, int size)
 class OpenSSLIOHookProvider final
 	: public IOHookProvider
 {
-	OpenSSL::Profile profile;
+public:
+	struct SNIVariant final
+	{
+		std::vector<std::string> patterns;
+		std::shared_ptr<OpenSSL::Profile> profile;
+	};
+
+private:
+	std::shared_ptr<OpenSSL::Profile> default_profile;
+	std::vector<SNIVariant> variants;
+
+	static int ServerNameCallback(SSL* ssl, int* /*al*/, void* arg)
+	{
+		auto* prov = static_cast<OpenSSLIOHookProvider*>(arg);
+		const char* sni = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
+		if (!sni || !*sni)
+			return SSL_TLSEXT_ERR_OK;
+
+		auto* variant = prov->FindVariant(sni);
+		if (!variant)
+			return SSL_TLSEXT_ERR_OK;
+
+		SSL_set_SSL_CTX(ssl, variant->GetServerContext().Get());
+		if (auto* hook = static_cast<OpenSSLIOHook*>(SSL_get_ex_data(ssl, exdataindex)))
+			hook->SetActiveProfile(*variant);
+
+		return SSL_TLSEXT_ERR_OK;
+	}
 
 public:
-	OpenSSLIOHookProvider(const WeakModulePtr& mod, const std::string& profilename, const std::shared_ptr<ConfigTag>& tag)
+	OpenSSLIOHookProvider(const WeakModulePtr& mod, const std::string& profilename, std::shared_ptr<OpenSSL::Profile> def, std::vector<SNIVariant> sni_variants)
 		: IOHookProvider(mod, FMT::format("ssl/{}", profilename))
-		, profile(profilename, tag)
+		, default_profile(std::move(def))
+		, variants(std::move(sni_variants))
 	{
+		if (!variants.empty())
+		{
+			SSL_CTX_set_tlsext_servername_callback(default_profile->GetServerContext().Get(), ServerNameCallback);
+			SSL_CTX_set_tlsext_servername_arg(default_profile->GetServerContext().Get(), this);
+		}
+
 		ServerInstance->Modules.AddService(*this);
 	}
 
@@ -950,21 +1029,26 @@ public:
 
 	void OnAccept(StreamSocket* sock, const irc::sockets::sockaddrs& client, const irc::sockets::sockaddrs& server) override
 	{
-		new OpenSSLIOHook(shared_from_this(), sock, profile.CreateServerSession());
+		new OpenSSLIOHook(shared_from_this(), sock, default_profile->CreateServerSession(), *default_profile);
 	}
 
 	void OnConnect(StreamSocket* sock) override
 	{
-		new OpenSSLIOHook(shared_from_this(), sock, profile.CreateClientSession());
+		new OpenSSLIOHook(shared_from_this(), sock, default_profile->CreateClientSession(), *default_profile);
 	}
 
-	OpenSSL::Profile& GetProfile() { return profile; }
-};
+	OpenSSL::Profile* FindVariant(std::string_view sni) const
+	{
+		for (const auto& variant : variants)
+		{
+			if (variant.profile->MatchesSNI(sni))
+				return variant.profile.get();
+		}
+		return nullptr;
+	}
 
-OpenSSL::Profile& OpenSSLIOHook::GetProfile()
-{
-	return std::static_pointer_cast<OpenSSLIOHookProvider>(prov)->GetProfile();
-}
+	OpenSSL::Profile& GetDefaultProfile() { return *default_profile; }
+};
 
 class ModuleSSLOpenSSL final
 	: public Module
@@ -980,6 +1064,14 @@ class ModuleSSLOpenSSL final
 		if (tags.empty())
 			throw ModuleException(weak_from_this(), "You have not specified any <sslprofile> tags that are usable by this module!");
 
+		struct RawGroup final
+		{
+			std::string name;
+			std::shared_ptr<ConfigTag> def;
+			std::vector<std::shared_ptr<ConfigTag>> sni;
+		};
+
+		std::vector<RawGroup> groups;
 		for (const auto& [_, tag] : tags)
 		{
 			if (!insp::ascii_equals(tag->getString("provider", "openssl", 1), "openssl"))
@@ -995,14 +1087,69 @@ class ModuleSSLOpenSSL final
 				continue;
 			}
 
+			auto it = std::ranges::find_if(groups, [&name](const RawGroup& g) {
+				return insp::ascii_equals(g.name, name);
+			});
+			if (it == groups.end())
+			{
+				groups.push_back({name, nullptr, {}});
+				it = groups.end() - 1;
+			}
+
+			const bool is_default = tag->getString("sni").empty();
+			if (is_default)
+			{
+				if (it->def)
+				{
+					throw ModuleException(weak_from_this(), FMT::format("Duplicate default (no-sni) <sslprofile> named \"{}\" at {} (previous at {})",
+						name, tag->source.str(), it->def->source.str()));
+				}
+				it->def = tag;
+			}
+			else
+			{
+				it->sni.push_back(tag);
+			}
+		}
+
+		for (const auto& group : groups)
+		{
+			if (!group.def)
+			{
+				throw ModuleException(weak_from_this(), FMT::format("TLS profile \"{}\" has SNI variants but no default (no-sni) <sslprofile>", group.name));
+			}
+
 			std::shared_ptr<OpenSSLIOHookProvider> prov;
 			try
 			{
-				prov = std::make_shared<OpenSSLIOHookProvider>(weak_from_this(), name, tag);
+				auto def = std::make_shared<OpenSSL::Profile>(group.name, group.def);
+				std::vector<OpenSSLIOHookProvider::SNIVariant> variants;
+				std::vector<std::string> seen_patterns;
+
+				for (const auto& tag : group.sni)
+				{
+					auto profile = std::make_shared<OpenSSL::Profile>(group.name, tag);
+					for (const auto& pattern : profile->GetSNIPatterns())
+					{
+						const auto seen = std::ranges::find_if(seen_patterns, [&pattern](const std::string& p) {
+							return insp::ascii_equals(p, pattern);
+						});
+						if (seen != seen_patterns.end())
+						{
+							throw OpenSSL::Exception(FMT::format("duplicate SNI pattern \"{}\" for profile \"{}\" at {}",
+								pattern, group.name, tag->source.str()));
+						}
+						seen_patterns.push_back(pattern);
+					}
+
+					variants.push_back({profile->GetSNIPatterns(), profile});
+				}
+
+				prov = std::make_shared<OpenSSLIOHookProvider>(weak_from_this(), group.name, std::move(def), std::move(variants));
 			}
 			catch (const CoreException& ex)
 			{
-				throw ModuleException(weak_from_this(), "Error while initializing TLS profile \"" + name + "\" at " + tag->source.str() + " - " + ex.GetReason());
+				throw ModuleException(weak_from_this(), "Error while initializing TLS profile \"" + group.name + "\" - " + ex.GetReason());
 			}
 
 			newprofiles.push_back(prov);

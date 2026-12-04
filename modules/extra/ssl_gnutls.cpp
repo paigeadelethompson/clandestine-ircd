@@ -443,6 +443,9 @@ namespace GnuTLS
 		 */
 		const bool requestclientcert;
 
+		/** SNI host patterns this profile matches (empty = default profile). */
+		std::vector<std::string> snipatterns;
+
 		static std::string ReadFile(const std::string& filename)
 		{
 			auto file = ServerInstance->Config->ReadFile(filename, ServerInstance->Time());
@@ -493,6 +496,7 @@ namespace GnuTLS
 
 			unsigned int outrecsize;
 			bool requestclientcert;
+			std::vector<std::string> snipatterns;
 
 			Config(const std::string& profilename, const std::shared_ptr<ConfigTag>& tag)
 				: name(profilename)
@@ -515,6 +519,14 @@ namespace GnuTLS
 				}
 
 				outrecsize = tag->getNum<unsigned int>("outrecsize", 2048, 512);
+
+				StringSplitter snistream(tag->getString("sni"));
+				for (std::string pattern; snistream.GetToken(pattern); )
+				{
+					for (auto& c : pattern)
+						c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+					snipatterns.push_back(std::move(pattern));
+				}
 			}
 		};
 
@@ -526,6 +538,7 @@ namespace GnuTLS
 			, priority(config.priostr)
 			, outrecsize(config.outrecsize)
 			, requestclientcert(config.requestclientcert)
+			, snipatterns(std::move(config.snipatterns))
 		{
 			x509cred.SetCA(config.ca, config.crl);
 		}
@@ -546,6 +559,32 @@ namespace GnuTLS
 		X509Credentials& GetX509Credentials() { return x509cred; }
 		std::vector<std::pair<gnutls_digest_algorithm_t, bool>> GetHash() const { return hash.get(); }
 		unsigned int GetOutgoingRecordSize() const { return outrecsize; }
+		bool IsDefault() const { return snipatterns.empty(); }
+		const std::vector<std::string>& GetSNIPatterns() const { return snipatterns; }
+
+		bool MatchesSNI(std::string_view host) const
+		{
+			std::string lowerhost(host);
+			for (auto& c : lowerhost)
+				c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+			for (const auto& pattern : snipatterns)
+			{
+				if (pattern == lowerhost)
+					return true;
+
+				if (pattern.length() > 2 && pattern[0] == '*' && pattern[1] == '.')
+				{
+					const std::string suffix = pattern.substr(1); // ".example.com"
+					if (lowerhost.length() > suffix.length() && lowerhost.compare(lowerhost.length() - suffix.length(), suffix.length(), suffix) == 0)
+					{
+						const size_t prefixlen = lowerhost.length() - suffix.length();
+						if (lowerhost.find('.') == prefixlen)
+							return true;
+					}
+				}
+			}
+			return false;
+		}
 	};
 
 	class Certificate final
@@ -711,6 +750,7 @@ class GnuTLSIOHook final
 private:
 	gnutls_session_t sess = nullptr;
 	size_t gbuffersize = 0;
+	GnuTLS::Profile* active_profile = nullptr;
 
 	void CloseSession()
 	{
@@ -894,18 +934,23 @@ private:
 	}
 
 public:
-	GnuTLSIOHook(const std::shared_ptr<IOHookProvider>& hookprov, StreamSocket* sock, unsigned int flags)
+	GnuTLSIOHook(const std::shared_ptr<IOHookProvider>& hookprov, StreamSocket* sock, unsigned int flags, GnuTLS::Profile& default_profile)
 		: TLS::IOHook(hookprov)
+		, active_profile(&default_profile)
 	{
 		gnutls_init(&sess, flags);
 		gnutls_transport_set_ptr(sess, reinterpret_cast<gnutls_transport_ptr_t>(sock));
 		gnutls_transport_set_vec_push_function(sess, VectorPush);
 		gnutls_transport_set_pull_function(sess, gnutls_pull_wrapper);
-		GetProfile().SetupSession(sess);
+		active_profile->SetupSession(sess);
 
 		sock->AddIOHook(this);
 		Handshake(sock);
 	}
+
+	void SetActiveProfile(GnuTLS::Profile& profile) { active_profile = &profile; }
+	GnuTLS::Profile& GetProfile() { return *active_profile; }
+	const std::shared_ptr<IOHookProvider>& GetIOHookProvider() const { return prov; }
 
 	void OnStreamSocketClose(StreamSocket* user) override
 	{
@@ -1020,36 +1065,27 @@ public:
 		out.append(nameBuffer.data());
 		return true;
 	}
-
-	GnuTLS::Profile& GetProfile();
 };
-
-int GnuTLS::X509Credentials::cert_callback(gnutls_session_t sess, const gnutls_datum_t* req_ca_rdn, int nreqs, const gnutls_pk_algorithm_t* sign_algos, int sign_algos_length, gnutls_retr2_st* st)
-{
-	st->cert_type = GNUTLS_CRT_X509;
-	st->key_type = GNUTLS_PRIVKEY_X509;
-
-	// The lock here should always succeed because its for our creator.
-	StreamSocket* sock = reinterpret_cast<StreamSocket*>(gnutls_transport_get_ptr(sess));
-	GnuTLS::X509Credentials& cred = static_cast<GnuTLSIOHook*>(sock->GetModHook(thismod.lock()))->GetProfile().GetX509Credentials();
-
-	st->ncerts = static_cast<unsigned int>(cred.certs.size());
-	st->cert.x509 = cred.certs.raw();
-	st->key.x509 = cred.key.get();
-	st->deinit_all = 0;
-
-	return 0;
-}
 
 class GnuTLSIOHookProvider final
 	: public IOHookProvider
 {
-	GnuTLS::Profile profile;
+public:
+	struct SNIVariant final
+	{
+		std::vector<std::string> patterns;
+		std::shared_ptr<GnuTLS::Profile> profile;
+	};
+
+private:
+	std::shared_ptr<GnuTLS::Profile> default_profile;
+	std::vector<SNIVariant> variants;
 
 public:
-	GnuTLSIOHookProvider(const WeakModulePtr& mod, GnuTLS::Profile::Config& config)
-		: IOHookProvider(mod, FMT::format("ssl/{}", config.name))
-		, profile(config)
+	GnuTLSIOHookProvider(const WeakModulePtr& mod, const std::string& profilename, std::shared_ptr<GnuTLS::Profile> def, std::vector<SNIVariant> sni_variants)
+		: IOHookProvider(mod, FMT::format("ssl/{}", profilename))
+		, default_profile(std::move(def))
+		, variants(std::move(sni_variants))
 	{
 		ServerInstance->Modules.AddService(*this);
 	}
@@ -1061,20 +1097,55 @@ public:
 
 	void OnAccept(StreamSocket* sock, const irc::sockets::sockaddrs& client, const irc::sockets::sockaddrs& server) override
 	{
-		new GnuTLSIOHook(shared_from_this(), sock, GNUTLS_SERVER);
+		new GnuTLSIOHook(shared_from_this(), sock, GNUTLS_SERVER, *default_profile);
 	}
 
 	void OnConnect(StreamSocket* sock) override
 	{
-		new GnuTLSIOHook(shared_from_this(), sock, GNUTLS_CLIENT);
+		new GnuTLSIOHook(shared_from_this(), sock, GNUTLS_CLIENT, *default_profile);
 	}
 
-	GnuTLS::Profile& GetProfile() { return profile; }
+	GnuTLS::Profile* FindVariant(std::string_view sni) const
+	{
+		for (const auto& variant : variants)
+	{
+			if (variant.profile->MatchesSNI(sni))
+				return variant.profile.get();
+		}
+		return nullptr;
+	}
+
+	GnuTLS::Profile& GetDefaultProfile() { return *default_profile; }
 };
 
-GnuTLS::Profile& GnuTLSIOHook::GetProfile()
+int GnuTLS::X509Credentials::cert_callback(gnutls_session_t sess, const gnutls_datum_t* req_ca_rdn, int nreqs, const gnutls_pk_algorithm_t* sign_algos, int sign_algos_length, gnutls_retr2_st* st)
 {
-	return std::static_pointer_cast<GnuTLSIOHookProvider>(prov)->GetProfile();
+	st->cert_type = GNUTLS_CRT_X509;
+	st->key_type = GNUTLS_PRIVKEY_X509;
+
+	// The lock here should always succeed because its for our creator.
+	StreamSocket* sock = reinterpret_cast<StreamSocket*>(gnutls_transport_get_ptr(sess));
+	auto* hook = static_cast<GnuTLSIOHook*>(sock->GetModHook(thismod.lock()));
+	auto& prov = static_cast<GnuTLSIOHookProvider&>(*hook->GetIOHookProvider());
+	GnuTLS::Profile* profile = &prov.GetDefaultProfile();
+
+	std::string sni;
+	if (hook->GetServerName(sni))
+	{
+		if (auto* variant = prov.FindVariant(sni))
+		{
+			profile = variant;
+			hook->SetActiveProfile(*variant);
+		}
+	}
+
+	GnuTLS::X509Credentials& cred = profile->GetX509Credentials();
+	st->ncerts = static_cast<unsigned int>(cred.certs.size());
+	st->cert.x509 = cred.certs.raw();
+	st->key.x509 = cred.key.get();
+	st->deinit_all = 0;
+
+	return 0;
 }
 
 class ModuleSSLGnuTLS final
@@ -1098,6 +1169,14 @@ class ModuleSSLGnuTLS final
 		if (tags.empty())
 			throw ModuleException(weak_from_this(), "You have not specified any <sslprofile> tags that are usable by this module!");
 
+		struct RawGroup final
+		{
+			std::string name;
+			std::shared_ptr<ConfigTag> def;
+			std::vector<std::shared_ptr<ConfigTag>> sni;
+		};
+
+		std::vector<RawGroup> groups;
 		for (const auto& [_, tag] : tags)
 		{
 			if (!insp::ascii_equals(tag->getString("provider", "gnutls", 1), "gnutls"))
@@ -1113,15 +1192,65 @@ class ModuleSSLGnuTLS final
 				continue;
 			}
 
+			auto it = std::ranges::find_if(groups, [&name](const RawGroup& g) {
+				return insp::ascii_equals(g.name, name);
+			});
+			if (it == groups.end())
+			{
+				groups.push_back({name, nullptr, {}});
+				it = groups.end() - 1;
+			}
+
+			const bool is_default = tag->getString("sni").empty();
+			if (is_default)
+			{
+				if (it->def)
+				{
+					throw ModuleException(weak_from_this(), FMT::format("Duplicate default (no-sni) <sslprofile> named \"{}\" at {} (previous at {})",
+						name, tag->source.str(), it->def->source.str()));
+				}
+				it->def = tag;
+			}
+			else
+			{
+				it->sni.push_back(tag);
+			}
+		}
+
+		for (const auto& group : groups)
+		{
+			if (!group.def)
+				throw ModuleException(weak_from_this(), FMT::format("TLS profile \"{}\" has SNI variants but no default (no-sni) <sslprofile>", group.name));
+
 			std::shared_ptr<GnuTLSIOHookProvider> prov;
 			try
 			{
-				GnuTLS::Profile::Config profileconfig(name, tag);
-				prov = std::make_shared<GnuTLSIOHookProvider>(weak_from_this(), profileconfig);
+				GnuTLS::Profile::Config defconfig(group.name, group.def);
+				auto def = std::make_shared<GnuTLS::Profile>(defconfig);
+				std::vector<GnuTLSIOHookProvider::SNIVariant> variants;
+				std::vector<std::string> seen_patterns;
+
+				for (const auto& tag : group.sni)
+				{
+					GnuTLS::Profile::Config cfg(group.name, tag);
+					auto profile = std::make_shared<GnuTLS::Profile>(cfg);
+					for (const auto& pattern : profile->GetSNIPatterns())
+					{
+						const auto seen = std::ranges::find_if(seen_patterns, [&pattern](const std::string& p) {
+							return insp::ascii_equals(p, pattern);
+						});
+						if (seen != seen_patterns.end())
+							throw GnuTLS::Exception(FMT::format("duplicate SNI pattern \"{}\" for profile \"{}\" at {}", pattern, group.name, tag->source.str()));
+						seen_patterns.push_back(pattern);
+					}
+					variants.push_back({profile->GetSNIPatterns(), profile});
+				}
+
+				prov = std::make_shared<GnuTLSIOHookProvider>(weak_from_this(), group.name, std::move(def), std::move(variants));
 			}
 			catch (const CoreException& ex)
 			{
-				throw ModuleException(weak_from_this(), "Error while initializing TLS profile \"" + name + "\" at " + tag->source.str() + " - " + ex.GetReason());
+				throw ModuleException(weak_from_this(), "Error while initializing TLS profile \"" + group.name + "\" - " + ex.GetReason());
 			}
 
 			newprofiles.push_back(prov);
