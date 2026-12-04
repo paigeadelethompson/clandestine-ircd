@@ -407,6 +407,10 @@ void ServerConfig::Fill()
 	const auto& channels = ConfValue("channels", options);
 	MaskInList = channels->getBool("maskinlist");
 	MaskInTopic = channels->getBool("maskintopic");
+	AllowLocalChannels = channels->getBool("localenable", false);
+	AllowGlobalChannels = channels->getBool("globalenable", true);
+	if (!AllowLocalChannels && !AllowGlobalChannels)
+		throw CoreException("No channel types enabled (<channels localenable/globalenable> are both no)");
 
 	// Read the <performance> config.
 	const auto& performance = ConfValue("performance");

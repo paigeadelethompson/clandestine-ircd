@@ -49,6 +49,18 @@ Channel* ChannelManager::Find(const std::string& channel) const
 
 bool ChannelManager::IsPrefix(unsigned char prefix) const
 {
-	// TODO: implement support for multiple channel types.
-	return prefix == '#';
+	switch (prefix)
+	{
+		case '#':
+			return ServerInstance->Config->AllowGlobalChannels;
+		case '&':
+			return ServerInstance->Config->AllowLocalChannels;
+		default:
+			return false;
+	}
+}
+
+bool ChannelManager::IsLocalPrefix(unsigned char prefix)
+{
+	return prefix == '&';
 }

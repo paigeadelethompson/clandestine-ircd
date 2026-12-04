@@ -94,6 +94,9 @@ void TreeSocket::SendServers(TreeServer* Current, TreeServer* s)
 // Send one or more FJOINs for a channel of users.
 void TreeSocket::SendFJoins(Channel* chan)
 {
+	if (chan->IsLocal())
+		return;
+
 	CommandFJoin::Builder fjoin(chan);
 	for (const auto& [_, memb] : chan->GetUsers())
 		fjoin.add(memb);
@@ -126,6 +129,9 @@ void TreeSocket::SendXLines()
 
 void TreeSocket::SendListModes(Channel* chan)
 {
+	if (chan->IsLocal())
+		return;
+
 	for (auto* mode : ServerInstance->Modes.GetListModes())
 	{
 		ListModeBase::ModeList* list = mode->GetList(chan);
@@ -145,6 +151,9 @@ void TreeSocket::SendListModes(Channel* chan)
 /** Send channel users, topic, modes and global metadata */
 void TreeSocket::SyncChannel(Channel* chan, TreeServer* s)
 {
+	if (chan->IsLocal())
+		return;
+
 	SendFJoins(chan);
 
 	// If the topic was ever set, send it, even if it's empty now

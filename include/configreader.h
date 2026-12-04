@@ -514,6 +514,12 @@ public:
 	/** Whether to store the full nick!duser\@dhost as a topic setter instead of just their nick. */
 	bool MaskInTopic;
 
+	/** Whether local (&) channels are enabled. */
+	bool AllowLocalChannels = false;
+
+	/** Whether global (#) channels are enabled. */
+	bool AllowGlobalChannels = true;
+
 	/** Whether to disable stacking snotices when multiple identical messages are sent. */
 	bool NoSnoticeStack;
 

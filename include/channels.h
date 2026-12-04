@@ -85,6 +85,11 @@ public:
 	 */
 	std::string name;
 
+	/** Returns true if this channel is local-only and must not be propagated
+	 * across server links.
+	 */
+	bool IsLocal() const { return !name.empty() && name[0] == '&'; }
+
 	/** Time that the object was instantiated (used for TS calculation etc)
 	*/
 	time_t age;

@@ -26,6 +26,9 @@
 
 CmdResult CommandIJoin::HandleRemote(RemoteUser* user, Params& params)
 {
+	if (ChannelManager::IsLocalPrefix(params[0].empty() ? 0 : params[0][0]))
+		return CmdResult::FAILURE;
+
 	auto* chan = ServerInstance->Channels.Find(params[0]);
 	if (!chan)
 	{
@@ -71,7 +74,7 @@ CmdResult CommandResync::HandleServer(TreeServer* server, CommandBase::Params& p
 {
 	ServerInstance->Logs.Debug(MODNAME, "Resyncing {}", params[0]);
 	auto* chan = ServerInstance->Channels.Find(params[0]);
-	if (!chan)
+	if (!chan || chan->IsLocal())
 	{
 		// This can happen for a number of reasons, safe to ignore
 		ServerInstance->Logs.Debug(MODNAME, "Channel does not exist");

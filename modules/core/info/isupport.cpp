@@ -120,11 +120,17 @@ void ISupportManager::BuildOper(ISupport::TokenMap& newtokens, NumericList& newn
 void ISupportManager::Build()
 {
 	// Modules can add new tokens and also edit or remove existing tokens.
+	std::string chantypes;
+	if (ServerInstance->Config->AllowGlobalChannels)
+		chantypes.push_back('#');
+	if (ServerInstance->Config->AllowLocalChannels)
+		chantypes.push_back('&');
+
 	ISupport::TokenMap tokens = {
 		{ "AWAYLEN",     ConvToStr(ServerInstance->Config->Limits.MaxAway)    },
 		{ "CASEMAPPING", ServerInstance->Config->CaseMapping                  },
 		{ "CHANNELLEN",  ConvToStr(ServerInstance->Config->Limits.MaxChannel) },
-		{ "CHANTYPES",   "#"                                                  },
+		{ "CHANTYPES",   chantypes                                            },
 		{ "HOSTLEN",     ConvToStr(ServerInstance->Config->Limits.MaxHost)    },
 		{ "KEYLEN",      ConvToStr(ServerInstance->Config->Limits.MaxKey)     },
 		{ "KICKLEN",     ConvToStr(ServerInstance->Config->Limits.MaxKick)    },

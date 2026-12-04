@@ -385,7 +385,7 @@ ModResult ModuleSpanningTree::HandleConnect(const CommandBase::Params& parameter
 
 void ModuleSpanningTree::OnUserInvite(User* source, User* dest, Channel* channel, time_t expiry, ModeHandler::Rank notifyrank, User::List& notifyexcepts)
 {
-	if (!source->IsLocal())
+	if (!source->IsLocal() || channel->IsLocal())
 		return;
 
 	MessageBuilder(source, "INVITE")
@@ -397,7 +397,7 @@ ModResult ModuleSpanningTree::OnPreTopicChange(User* user, Channel* chan, const 
 {
 	// XXX: Deny topic changes if the current topic set time is the current time or is in the future because
 	// other servers will drop our FTOPIC. This restriction will be removed when the protocol is updated.
-	if ((chan->topicset >= ServerInstance->Time()) && (Utils->serverlist.size() > 1))
+	if (!chan->IsLocal() && (chan->topicset >= ServerInstance->Time()) && (Utils->serverlist.size() > 1))
 	{
 		user->WriteNumeric(ERR_UNAVAILRESOURCE, chan->name, "Retry topic change later");
 		return MOD_RES_DENY;
@@ -408,7 +408,7 @@ ModResult ModuleSpanningTree::OnPreTopicChange(User* user, Channel* chan, const 
 void ModuleSpanningTree::OnPostTopicChange(User* user, Channel* chan, const std::string& topic)
 {
 	// Drop remote events on the floor.
-	if (!user->IsLocal())
+	if (!user->IsLocal() || chan->IsLocal())
 		return;
 
 	CommandFTopic::Builder(user, chan).Broadcast();
@@ -436,7 +436,10 @@ void ModuleSpanningTree::OnUserPostMessage(User* user, const MessageTarget& targ
 		}
 		case MessageTarget::TYPE_CHANNEL:
 		{
-			Utils->SendChannelMessage(user, target.Get<Channel>(), details.text, target.status, details.tags_out, details.exemptions, message_type);
+			auto* chan = target.Get<Channel>();
+			if (chan->IsLocal())
+				break;
+			Utils->SendChannelMessage(user, chan, details.text, target.status, details.tags_out, details.exemptions, message_type);
 			break;
 		}
 		case MessageTarget::TYPE_SERVER:
@@ -473,7 +476,10 @@ void ModuleSpanningTree::OnUserPostTagMessage(User* user, const MessageTarget& t
 		}
 		case MessageTarget::TYPE_CHANNEL:
 		{
-			Utils->SendChannelMessage(user, target.Get<Channel>(), "", target.status, details.tags_out, details.exemptions, "TAGMSG");
+			auto* chan = target.Get<Channel>();
+			if (chan->IsLocal())
+				break;
+			Utils->SendChannelMessage(user, chan, "", target.status, details.tags_out, details.exemptions, "TAGMSG");
 			break;
 		}
 		case MessageTarget::TYPE_SERVER:
@@ -531,6 +537,10 @@ void ModuleSpanningTree::OnUserJoin(Membership* memb, bool sync, bool created_by
 {
 	// Only do this for local users
 	if (!memb->user->IsLocal())
+		return;
+
+	// Local channels are not propagated across the network.
+	if (memb->chan->IsLocal())
 		return;
 
 	// Assign the current membership id to the new Membership and increase it
@@ -605,7 +615,7 @@ void ModuleSpanningTree::OnChangeRealUser(User* user, const std::string& newuser
 
 void ModuleSpanningTree::OnUserPart(Membership* memb, std::string& partmessage, User::List& excepts)
 {
-	if (!memb->user->IsLocal())
+	if (!memb->user->IsLocal() || memb->chan->IsLocal())
 		return;
 
 	MessageBuilder msg(memb->user, "PART");
@@ -662,6 +672,9 @@ void ModuleSpanningTree::OnUserPostNick(User* user, const std::string& oldnick)
 void ModuleSpanningTree::OnUserKick(User* source, Membership* memb, const std::string& reason, User::List& excepts)
 {
 	if ((!source->IsLocal()) && (source != ServerInstance->FakeClient))
+		return;
+
+	if (memb->chan->IsLocal())
 		return;
 
 	MessageBuilder msg(source, "KICK");
@@ -849,6 +862,9 @@ void ModuleSpanningTree::OnMode(User* source, User* u, Channel* c, const Modes::
 	}
 	else
 	{
+		if (c->IsLocal())
+			return;
+
 		MessageBuilder(source, "FMODE")
 			.Push(c->name, c->age, ClientProtocol::Messages::Mode::ToModeLetters(modes))
 			.PushParams(Translate::ModeChangeListToParams(modes.getlist()))

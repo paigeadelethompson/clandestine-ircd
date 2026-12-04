@@ -29,7 +29,7 @@
 CmdResult CommandFTopic::Handle(User* user, Params& params)
 {
 	auto* c = ServerInstance->Channels.Find(params[0]);
-	if (!c)
+	if (!c || c->IsLocal())
 		return CmdResult::FAILURE;
 
 	if (c->age < ServerCommand::ExtractTS(params[1]))

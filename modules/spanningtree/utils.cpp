@@ -363,6 +363,9 @@ std::shared_ptr<Link> SpanningTreeUtilities::FindLink(const std::string& name)
 
 void SpanningTreeUtilities::SendChannelMessage(const User* source, const Channel* target, const std::string& text, char status, const ClientProtocol::TagMap& tags, const User::List& exempt_list, const char* message_type, const TreeSocket* omit) const
 {
+	if (target->IsLocal())
+		return;
+
 	MessageBuilder msg(source, message_type);
 	if (status)
 		msg.PushFmt("{}{}", status, target->name);
@@ -385,6 +388,9 @@ void SpanningTreeUtilities::SendChannelMessage(const User* source, const Channel
 
 void SpanningTreeUtilities::SendListLimits(Channel* chan, TreeSocket* sock)
 {
+	if (chan->IsLocal())
+		return;
+
 	std::stringstream buffer;
 	for (auto* lm : ServerInstance->Modes.GetListModes())
 		buffer << lm->GetModeChar() << " " << lm->GetLimit(chan) << " ";

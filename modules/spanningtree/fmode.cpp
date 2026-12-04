@@ -30,8 +30,8 @@ CmdResult CommandFMode::Handle(User* who, Params& params)
 	time_t TS = ServerCommand::ExtractTS(params[1]);
 
 	Channel* const chan = ServerInstance->Channels.Find(params[0]);
-	if (!chan)
-		// Channel doesn't exist
+	if (!chan || chan->IsLocal())
+		// Channel doesn't exist / local channels are not networked
 		return CmdResult::FAILURE;
 
 	// Extract the TS of the channel in question
@@ -63,8 +63,8 @@ CmdResult CommandLMode::Handle(User* who, Params& params)
 	time_t chants = ServerCommand::ExtractTS(params[1]);
 
 	Channel* const chan = ServerInstance->Channels.Find(params[0]);
-	if (!chan)
-		return CmdResult::FAILURE; // Channel doesn't exist.
+	if (!chan || chan->IsLocal())
+		return CmdResult::FAILURE; // Channel doesn't exist / local channels are not networked.
 
 	// If the TS is greater than ours, we drop the mode and don't pass it anywhere.
 	if (chants > chan->age)

@@ -53,8 +53,8 @@ CmdResult CommandMetadata::Handle(User* srcuser, Params& params)
 			return CmdResult::FAILURE; // User does not exist.
 
 		auto* c = ServerInstance->Channels.Find(params[2]);
-		if (!c)
-			return CmdResult::FAILURE; // Channel does not exist.
+		if (!c || c->IsLocal())
+			return CmdResult::FAILURE; // Channel does not exist / local channels are not networked.
 
 		time_t chants = ServerCommand::ExtractTS(params[3]);
 		if (c->age < chants)
@@ -79,7 +79,7 @@ CmdResult CommandMetadata::Handle(User* srcuser, Params& params)
 			throw ProtocolException("Insufficient parameters for channel METADATA");
 
 		auto* c = ServerInstance->Channels.Find(params[0]);
-		if (!c)
+		if (!c || c->IsLocal())
 			return CmdResult::FAILURE;
 
 		time_t ChanTS = ServerCommand::ExtractTS(params[1]);

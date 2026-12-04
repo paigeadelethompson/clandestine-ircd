@@ -55,4 +55,11 @@ public:
 	 * @return True if the character is a channel prefix; otherwise, false.
 	 */
 	bool IsPrefix(unsigned char prefix) const;
+
+	/** Determines whether the specified channel prefix denotes a local-only channel.
+	 * Local channels (such as '&') are not propagated across server links.
+	 * @param prefix The channel name prefix to test.
+	 * @return True if channels with this prefix are local-only; otherwise, false.
+	 */
+	static bool IsLocalPrefix(unsigned char prefix);
 };

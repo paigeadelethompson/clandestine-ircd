@@ -124,15 +124,17 @@ CmdResult CommandFJoin::Handle(User* srcuser, Params& params)
 	time_t TS = ServerCommand::ExtractTS(params[1]);
 
 	const std::string& channel = params[0];
+	if (channel.empty() || !ServerInstance->Channels.IsPrefix(channel[0]))
+		throw ProtocolException("Malformed channel name in FJOIN: " + channel);
+	if (ChannelManager::IsLocalPrefix(channel[0]))
+		throw ProtocolException("Remote server attempted to FJOIN local-only channel: " + channel);
+
 	auto* chan = ServerInstance->Channels.Find(channel);
 	bool apply_other_sides_modes = true;
 	TreeServer* const sourceserver = TreeServer::Get(srcuser);
 
 	if (!chan)
 	{
-		if (!ServerInstance->Channels.IsPrefix(channel[0]))
-			throw ProtocolException("Malformed channel name in FJOIN: " + channel);
-
 		chan = new Channel(channel, TS);
 	}
 	else
