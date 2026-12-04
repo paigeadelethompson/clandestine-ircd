@@ -8,6 +8,12 @@ attributes:
   default: 'No'
   description: |-
     Whether to send modes from the user rather than the server when sending a fake rejoin.
+- name: customversion
+  type: Text
+  required: false
+  default: null
+  description: |-
+    A custom string to append to the output of `/VERSION`.
 - name: defaultbind
   type: Text
   required: false
@@ -86,6 +92,12 @@ attributes:
   default: null
   description: |-
     If defined then the value to prefix users' quit messages with.
+- name: restrictbannedusers
+  type: Text
+  required: false
+  default: 'yes'
+  description: |-
+    How to restrict users who are banned from a channel.
 - name: splitwhois
   type: Text
   required: false
@@ -147,6 +159,14 @@ details: |+
   opers | [**New in v4.4.0!**](/4/change-log/#inspircd-440) Show the current channel modes to server operators with the `channels/auspex` privilege.
   no    | Do not show the current channel modes in /LIST.
 
+  The restrictbannedusers field should be set to one of the following values:
+
+  Value  | Description
+  ------ | -----------
+  yes    | Restrict banned users and notify them.
+  no     | Do not restrict banned users.
+  silent | Restrict banned users without notifying them.
+
   The splitwhois field should be set to one of the following values:
 
   Value    | Description
@@ -173,6 +193,7 @@ details: |+
 example: |-
   ```xml
   <options cyclehostsfromuser="no"
+           customversion=""
            defaultbind="auto"
            defaultmodes="nost"
            exemptchanops=""
@@ -186,6 +207,7 @@ example: |-
            modesinlist="opers"
            prefixpart="&quot;"
            prefixquit="Quit: "
+           restrictbannedusers="yes"
            splitwhois="no"
            suffixpart="&quot;"
            suffixquit=""
