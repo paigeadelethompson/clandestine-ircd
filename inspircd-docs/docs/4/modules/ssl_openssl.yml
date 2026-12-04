@@ -194,6 +194,12 @@ configuration:
     default: 0
     description: |-
       Raw integer value of options to set on the server context.  Don't change this unless you know what you are doing.
+  - name: sni
+    type: Text
+    required: false
+    default: null
+    description: |-
+      A space-delimited list of SNI hostnames to match for this profile. If defined, this profile is an SNI variant and is selected when a client presents a matching server name. A same-name `<sslprofile>` without this field is the default/fallback for that name.
   - name: tlsv11
     type: Boolean
     required: false
@@ -221,6 +227,21 @@ configuration:
     leaf  | Only check if the leaf certificate has been revoked.
 
     The hash field should be set to one of the values shown in `openssl list --digest-commands`.
+
+    To select a TLS profile based on SNI, define multiple `<sslprofile>` tags with the same name. The profile with no `sni` field is the default/fallback, and profiles with an `sni` field are selected when the client's SNI matches one of their space-delimited patterns (exact names or single-label `*.domain` wildcards). For example:
+
+    ```xml
+    <sslprofile name="Servers"
+                provider="openssl"
+                certfile="default.pem"
+                keyfile="default.key">
+
+    <sslprofile name="Servers"
+                provider="openssl"
+                certfile="other.pem"
+                keyfile="other.key"
+                sni="example.com *.example.com">
+    ```
 
   example: |-
     ```xml

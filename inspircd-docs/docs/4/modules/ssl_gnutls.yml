@@ -132,6 +132,12 @@ configuration:
     default: 'Yes'
     description: |-
       Whether to request a TLS certificate from clients.
+  - name: sni
+    type: Text
+    required: false
+    default: null
+    description: |-
+      A space-delimited list of SNI hostnames to match for this profile. If defined, this profile is an SNI variant and is selected when a client presents a matching server name. A same-name `<sslprofile>` without this field is the default/fallback for that name.
   - name: strictpriority
     type: Boolean
     required: false
@@ -140,6 +146,21 @@ configuration:
       Whether to require that all tokens in the GnuTLS priority string are valid. If disabled invalid tokens will be skipped.
   details: |-
     The hash field should be set to one of the values shown in `gnutls-cli --list | grep ^Digests:`.
+
+    To select a TLS profile based on SNI, define multiple `<sslprofile>` tags with the same name. The profile with no `sni` field is the default/fallback, and profiles with an `sni` field are selected when the client's SNI matches one of their space-delimited patterns (exact names or single-label `*.domain` wildcards). For example:
+
+    ```xml
+    <sslprofile name="Servers"
+                provider="gnutls"
+                certfile="default.pem"
+                keyfile="default.key">
+
+    <sslprofile name="Servers"
+                provider="gnutls"
+                certfile="other.pem"
+                keyfile="other.key"
+                sni="example.com *.example.com">
+    ```
 
   example: |-
     ```xml
