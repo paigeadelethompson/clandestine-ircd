@@ -25,7 +25,7 @@ class STSCap final
 	: public Cap::Capability
 {
 private:
-	std::string host;
+	std::vector<std::string> hosts;
 	std::string plaintextpolicy;
 	std::string plaintextwspolicy;
 	std::string securepolicy;
@@ -59,7 +59,12 @@ private:
 		// Before advertising an STS persistence policy over a secure connection, servers SHOULD verify whether the
 		// hostname provided by clients, for example, via TLS Server Name Indication (SNI), has been whitelisted by
 		// administrators in the server configuration.
-		return InspIRCd::Match(snihost, host, ascii_case_insensitive_map);
+		for (const auto& host : hosts)
+		{
+			if (InspIRCd::Match(snihost, host, ascii_case_insensitive_map))
+				return true;
+		}
+		return false;
 	}
 
 	bool OnRequest(LocalUser* user, bool adding) override
@@ -97,7 +102,7 @@ public:
 		// TODO: Send duration=0 when STS vanishes.
 	}
 
-	void SetPolicy(const std::string& newhost, unsigned long duration, in_port_t port, in_port_t wsport, bool preload)
+	void SetPolicy(std::vector<std::string> newhosts, unsigned long duration, in_port_t port, in_port_t wsport, bool preload)
 	{
 		// To enforce an STS upgrade policy, servers MUST send this key to insecurely connected clients. Servers
 		// MAY send this key to securely connected clients, but it will be ignored.
@@ -119,10 +124,10 @@ public:
 
 		// Apply the new policy.
 		bool changed = false;
-		if (!insp::casemapped_equals(host, newhost))
+		if (hosts != newhosts)
 		{
-			ServerInstance->Logs.Debug(MODNAME, "Changing STS SNI hostname from \"{}\" to \"{}\"", host, newhost);
-			host = newhost;
+			ServerInstance->Logs.Debug(MODNAME, "Changing STS SNI hostnames from \"{}\" to \"{}\"", insp::join(hosts, ' '), insp::join(newhosts, ' '));
+			hosts = std::move(newhosts);
 			changed = true;
 		}
 
@@ -228,13 +233,15 @@ public:
 
 	void ReadConfig(ConfigStatus& status) override
 	{
-		// TODO: Multiple SNI profiles
 		const auto& tag = ServerInstance->Config->ConfValue("sts");
 		if (tag == ServerInstance->Config->EmptyTag)
 			throw ModuleException(weak_from_this(), "You must define a STS policy!");
 
-		const std::string host = tag->getString("host");
-		if (host.empty())
+		std::vector<std::string> hosts;
+		StringSplitter hoststream(tag->getString("host"));
+		for (std::string hostentry; hoststream.GetToken(hostentry); )
+			hosts.push_back(hostentry);
+		if (hosts.empty())
 			throw ModuleException(weak_from_this(), "<sts:host> must contain a hostname, at " + tag->source.str());
 
 		const auto port = tag->getNum<in_port_t>("port", 6697, 1);
@@ -247,7 +254,7 @@ public:
 
 		unsigned long duration = tag->getDuration("duration", 5*60, 60);
 		bool preload = tag->getBool("preload");
-		cap.SetPolicy(host, duration, port, wsport, preload);
+		cap.SetPolicy(std::move(hosts), duration, port, wsport, preload);
 
 		if (!cap.IsRegistered())
 			ServerInstance->Modules.AddService(cap);

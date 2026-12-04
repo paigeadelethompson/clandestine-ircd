@@ -34,7 +34,7 @@ configuration:
     required: true
     default: null
     description: |-
-      A glob pattern for the hostname a user must send to use STS.
+      A space-delimited list of glob patterns for hostnames a user may send via SNI to use STS.
   - name: duration
     type: Duration
     required: false
@@ -56,7 +56,7 @@ configuration:
   details: ""
   example: |-
     ```xml
-    <sts host="*.example.com"
+    <sts host="*.example.com irc.example.net"
          duration="60d"
          port="6697"
          preload="yes">
