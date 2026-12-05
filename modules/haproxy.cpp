@@ -22,6 +22,7 @@
 
 #include "inspircd.h"
 #include "modules/tls.h"
+#include "stringutils.h"
 
 enum
 {
@@ -71,7 +72,13 @@ enum
 	PP2_VERSION = 0x20,
 
 	// The bitmask we apply to extract the protocol version.
-	PP2_VERSION_MASK = 0xF0
+	PP2_VERSION_MASK = 0xF0,
+
+	// The maximum length of a PROXY protocol v1 header (including CRLF).
+	PP1_MAX_LENGTH = 107,
+
+	// The prefix which identifies a PROXY protocol v1 header.
+	PP1_PREFIX_LENGTH = 6
 };
 
 enum HAProxyState
@@ -127,16 +134,30 @@ struct HAProxyCertificate final
 	}
 };
 
+enum class HAProxyVersion
+{
+	// Automatically detect the protocol version.
+	AUTO,
+
+	// Only accept version 1 of the protocol.
+	V1,
+
+	// Only accept version 2 of the protocol.
+	V2
+};
+
 class HAProxyHookProvider final
 	: public IOHookProvider
 {
 private:
 	TLS::API tlsapi;
+	HAProxyVersion version;
 
 public:
-	HAProxyHookProvider(const WeakModulePtr& mod)
-		: IOHookProvider(mod, "haproxy", true)
+	HAProxyHookProvider(const WeakModulePtr& mod, const std::string& name, HAProxyVersion Version)
+		: IOHookProvider(mod, name, true)
 		, tlsapi(mod)
+		, version(Version)
 	{
 	}
 
@@ -169,6 +190,9 @@ private:
 
 	// The API for interacting with user TLS internals.
 	TLS::API& tlsapi;
+
+	// The protocol version this hook accepts.
+	HAProxyVersion version;
 
 	// The fingerprint forwarded by the proxy for the client certificate.
 	std::string certificate_fingerprint;
@@ -374,10 +398,160 @@ private:
 		return ReadData(destrecvq);
 	}
 
+	int ReadProxyV1Header(StreamSocket* sock, std::string& destrecvq)
+	{
+		std::string& recvq = GetRecvQ();
+
+		// Block until we have the entire header line.
+		const std::string::size_type eol = recvq.find("\r\n");
+		if (eol == std::string::npos)
+		{
+			if (recvq.length() > PP1_MAX_LENGTH)
+			{
+				sock->SetError("Malformed HAProxy PROXY v1 header");
+				return -1;
+			}
+			return 0;
+		}
+
+		if (eol + 2 > PP1_MAX_LENGTH)
+		{
+			sock->SetError("Malformed HAProxy PROXY v1 header");
+			return -1;
+		}
+
+		const std::string line = recvq.substr(0, eol);
+		recvq.erase(0, eol + 2);
+
+		StringSplitter tokens(line);
+		std::string token;
+		if (!tokens.GetToken(token) || !insp::ascii_equals(token, "PROXY"))
+		{
+			sock->SetError("Malformed HAProxy PROXY v1 header");
+			return -1;
+		}
+
+		if (!tokens.GetToken(token))
+		{
+			sock->SetError("Malformed HAProxy PROXY v1 header");
+			return -1;
+		}
+
+		// The UNKNOWN protocol means the proxy did not forward address information.
+		if (insp::ascii_equals(token, "UNKNOWN"))
+		{
+			state = HPS_CONNECTED;
+			return ReadData(destrecvq);
+		}
+
+		bool ipv6;
+		if (insp::ascii_equals(token, "TCP4"))
+			ipv6 = false;
+		else if (insp::ascii_equals(token, "TCP6"))
+			ipv6 = true;
+		else
+		{
+			sock->SetError("Invalid HAProxy PROXY v1 protocol type");
+			return -1;
+		}
+
+		std::string srcaddr, dstaddr, srcportstr, dstportstr;
+		if (!tokens.GetToken(srcaddr) || !tokens.GetToken(dstaddr)
+			|| !tokens.GetToken(srcportstr) || !tokens.GetToken(dstportstr))
+		{
+			sock->SetError("Malformed HAProxy PROXY v1 address section");
+			return -1;
+		}
+
+		// There must not be any trailing parameters.
+		if (tokens.GetToken(token))
+		{
+			sock->SetError("Malformed HAProxy PROXY v1 address section");
+			return -1;
+		}
+
+		auto parseport = [](const std::string& str, in_port_t& port) -> bool
+		{
+			if (str.empty() || str.length() > 5)
+				return false;
+			if (!std::all_of(str.begin(), str.end(), [](unsigned char c) { return std::isdigit(c); }))
+				return false;
+			const unsigned long value = ConvToNum<unsigned long>(str);
+			if (value > 65535)
+				return false;
+			port = static_cast<in_port_t>(value);
+			return true;
+		};
+
+		in_port_t srcport, dstport;
+		if (!parseport(srcportstr, srcport) || !parseport(dstportstr, dstport))
+		{
+			sock->SetError("Invalid HAProxy PROXY v1 port");
+			return -1;
+		}
+
+		irc::sockets::sockaddrs src, dst;
+		if (!src.from_ip_port(srcaddr, srcport) || !dst.from_ip_port(dstaddr, dstport))
+		{
+			sock->SetError("Invalid HAProxy PROXY v1 address");
+			return -1;
+		}
+
+		// The address family must match the protocol type.
+		if ((src.family() == AF_INET6) != ipv6 || (dst.family() == AF_INET6) != ipv6)
+		{
+			sock->SetError("HAProxy PROXY v1 address family mismatch");
+			return -1;
+		}
+
+		client = src;
+		server = dst;
+
+		if (!sock->OnChangeLocalSocketAddress(server) || !sock->OnChangeRemoteSocketAddress(client))
+			return -1;
+
+		state = HPS_CONNECTED;
+		return ReadData(destrecvq);
+	}
+
 	int ReadProxyHeader(StreamSocket* sock, std::string& destrecvq)
 	{
-		// Block until we have a header.
 		std::string& recvq = GetRecvQ();
+
+		// PROXY protocol v1 headers are text and start with "PROXY ".
+		static constexpr char v1prefix[] = "PROXY ";
+		if (!recvq.empty() && recvq[0] == v1prefix[0])
+		{
+			if (version == HAProxyVersion::V2)
+			{
+				sock->SetError("Expected a HAProxy PROXY v2 header");
+				return -1;
+			}
+
+			const size_t comparelen = std::min<size_t>(recvq.length(), PP1_PREFIX_LENGTH);
+			if (memcmp(recvq.data(), v1prefix, comparelen) != 0)
+			{
+				sock->SetError("Invalid HAProxy PROXY signature");
+				return -1;
+			}
+
+			if (recvq.length() < PP1_PREFIX_LENGTH)
+				return 0;
+
+			return ReadProxyV1Header(sock, destrecvq);
+		}
+
+		if (version == HAProxyVersion::V1)
+		{
+			if (!recvq.empty())
+			{
+				sock->SetError("Expected a HAProxy PROXY v1 header");
+				return -1;
+			}
+			return 0;
+		}
+
+		// Block until we have a header.
 		if (recvq.length() < PP2_HEADER_LENGTH)
 			return 0;
 
@@ -395,8 +569,8 @@ private:
 		}
 
 		// We only support this version of the protocol.
-		const uint8_t version = (header.version_command & PP2_VERSION_MASK);
-		if (version != PP2_VERSION)
+		const uint8_t protocolversion = (header.version_command & PP2_VERSION_MASK);
+		if (protocolversion != PP2_VERSION)
 		{
 			sock->SetError("Unsupported HAProxy PROXY protocol version");
 			return -1;
@@ -454,9 +628,10 @@ private:
 	}
 
 public:
-	HAProxyHook(const std::shared_ptr<IOHookProvider>& Prov, StreamSocket* sock, TLS::API& api)
+	HAProxyHook(const std::shared_ptr<IOHookProvider>& Prov, StreamSocket* sock, TLS::API& api, HAProxyVersion Version)
 		: IOHookMiddle(Prov)
 		, tlsapi(api)
+		, version(Version)
 	{
 		sock->AddIOHook(this);
 	}
@@ -494,19 +669,23 @@ public:
 
 void HAProxyHookProvider::OnAccept(StreamSocket* sock, const irc::sockets::sockaddrs& client, const irc::sockets::sockaddrs& server)
 {
-	new HAProxyHook(shared_from_this(), sock, tlsapi);
+	new HAProxyHook(shared_from_this(), sock, tlsapi, version);
 }
 
 class ModuleHAProxy final
 	: public Module
 {
 private:
-	std::shared_ptr<HAProxyHookProvider> hookprov;
+	std::shared_ptr<HAProxyHookProvider> autohookprov;
+	std::shared_ptr<HAProxyHookProvider> v1hookprov;
+	std::shared_ptr<HAProxyHookProvider> v2hookprov;
 
 public:
 	ModuleHAProxy()
-		: Module(VENDOR, "Allows IRC connections to be made using reverse proxies that implement version 2 of the HAProxy PROXY protocol.")
-		, hookprov(std::make_shared<HAProxyHookProvider>(weak_from_this()))
+		: Module(VENDOR, "Allows IRC connections to be made using reverse proxies that implement versions 1 or 2 of the HAProxy PROXY protocol.")
+		, autohookprov(std::make_shared<HAProxyHookProvider>(weak_from_this(), "haproxy", HAProxyVersion::AUTO))
+		, v1hookprov(std::make_shared<HAProxyHookProvider>(weak_from_this(), "haproxy-v1", HAProxyVersion::V1))
+		, v2hookprov(std::make_shared<HAProxyHookProvider>(weak_from_this(), "haproxy-v2", HAProxyVersion::V2))
 	{
 	}
 };

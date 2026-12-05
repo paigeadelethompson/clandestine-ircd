@@ -1,7 +1,7 @@
 name: haproxy
 
 description: |-
-  This module allows IRC connections to be made using reverse proxies that implement version 2 of the HAProxy PROXY protocol.
+  This module allows IRC connections to be made using reverse proxies that implement version 1 or version 2 of the HAProxy PROXY protocol.
 
 configuration:
 - name: bind
@@ -11,7 +11,13 @@ configuration:
   added_values:
   - name: haproxy
     description: |-
-      Listens for haproxy connections.
+      Listens for HAProxy connections, auto-detecting the PROXY protocol version.
+  - name: haproxy-v1
+    description: |-
+      Listens for HAProxy connections using version 1 of the PROXY protocol.
+  - name: haproxy-v2
+    description: |-
+      Listens for HAProxy connections using version 2 of the PROXY protocol.
   details: ""
   example: |-
     Listens for plaintext haproxy connections on the /run/inspircd/haproxy.sock UNIX socket endpoint:
@@ -31,10 +37,26 @@ configuration:
           hook="haproxy">
     ```
 
+    Listens for HAProxy connections that must use version 1 or version 2 of the PROXY protocol:
+
+    ```xml
+    <bind address="127.0.0.1"
+          port="29584"
+          ...
+          hook="haproxy-v1">
+
+    <bind address="127.0.0.1"
+          port="29585"
+          ...
+          hook="haproxy-v2">
+    ```
+
 special_notes: |-
   HAProxy does not support authentication so you should make sure your IRCd listener is not accessible from the public internet to avoid origin spoofing.
 
   If you are using this module you must terminate TLS connections at your reverse proxy.
+
+  Version 1 of the PROXY protocol can only forward the client and server addresses. If you need the proxy to forward TLS information (such as whether the client used TLS or a client certificate fingerprint) you must use version 2.
 
   HAProxy does not forward client TLS certificate fingerprints by default which breaks SASL EXTERNAL. Since v4.11.0 you can configure it to send a custom TLV containing the TLS fingerprint using a configuration similar to this:
 
