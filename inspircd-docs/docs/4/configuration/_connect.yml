@@ -25,7 +25,7 @@ attributes:
   required: false
   default: '1000'
   description: |-
-    The number of millicommands (1000 equals 1 command) per second that a user can execute.
+    The rate, in millicommands (1000 equals one penalty unit) per second, at which a user's command penalty is drained. Each processed command adds its command-specific penalty (most commands add 1000).
 - name: connected
   type: Boolean
   required: false
@@ -133,7 +133,7 @@ attributes:
   required: false
   default: '20'
   description: |-
-    The maximum amount of penalty that a user can have before being fakelagged or killed if fakelag is turned off.
+    The maximum penalty a user may accumulate before fakelag activates, or before the user is killed when fakelag is off. The limit is `threshold * 1000` millicommands.
 - name: timeout
   type: Duration
   required: false
@@ -162,7 +162,23 @@ details: |+
 
   {! 4/_motd.md !}
 
-  Users receive a command-specific amount of penalty for each message sent which is then drained at a rate of `<connect:commandrate>` per second. If they hit the limit specified in `<connect:threshold> * 1000` their message processing is either delayed (if `<connect:fakelag>` is on) or are killed with the message "Excess Flood" (if `<connect:fakelag>` is off).
+  Users receive a command-specific amount of penalty for each message sent which is then drained at a rate of `<connect:commandrate>` millicommands per second. If they hit the limit specified in `<connect:threshold> * 1000` millicommands their message processing is either delayed (if `<connect:fakelag>` is on) or they are killed with the message "Excess Flood" (if `<connect:fakelag>` is off).
+
+  The limit is a simple penalty bucket:
+
+  - **Penalty cap:** `threshold * 1000` millicommands.
+  - **Drain:** `commandrate` millicommands are subtracted once per second.
+  - **Cost:** each command line adds that command's penalty (most commands, including PRIVMSG and NOTICE, add 1000; unknown commands add 2000).
+  - **Sustained rate:** `commandrate / penalty` commands per second.
+  - **Cold burst:** a user starting from zero penalty can have `floor((threshold * 1000 - 1) / penalty)` commands processed without being killed. The next command that reaches the cap is still processed, but with fakelag off it triggers an Excess Flood kill.
+
+  For example, with `commandrate="64000"` and `threshold="128"` (cap 128000):
+
+  - A normal command (penalty 1000) can be sustained at 64 lines/sec. A cold burst of 127 is safe; the 128th is processed but reaches the cap and is killed with fakelag off; a 129th in the same burst is not processed.
+  - Unknown commands (penalty 2000) sustain 32/sec and allow 63 safe in a cold burst (the 64th reaches the cap).
+  - A command with penalty 5000 (such as PART) sustains 12.8/sec and allows 25 safe in a cold burst (the 26th reaches the cap).
+
+  Because penalty is drained once per second, sending slightly over the sustained rate does not trigger an immediate kill; it accumulates until the cap is reached (timing depends on when commands arrive relative to the drain tick). Commands from users with the `users/flood/no-throttle` privilege do not add penalty, and `users/flood/no-fakelag` exempts a user from the penalty limit. This is separate from `recvq` (incoming buffer size) and `softsendq`/`hardsendq` (outgoing buffer limits).
 
 example: |-
   Denies connections to clients connecting from 3ffe::0/32:
