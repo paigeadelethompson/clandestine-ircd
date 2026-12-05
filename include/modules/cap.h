@@ -103,6 +103,19 @@ namespace Cap
 		 * @param cap Cap whose value changed
 		 */
 		virtual void NotifyValueChange(Capability* cap) = 0;
+
+		/** Retrieves the raw capability mask for a user.
+		 * @param user User to retrieve the mask for.
+		 * @return The raw capability mask.
+		 */
+		virtual Ext GetCapMask(User* user) const = 0;
+
+		/** Sets the raw capability mask for a user.
+		 * @param user User to set the mask for.
+		 * @param mask The raw capability mask.
+		 */
+		virtual void SetCapMask(User* user, Ext mask) = 0;
+
 	};
 
 	/** Represents a client capability.

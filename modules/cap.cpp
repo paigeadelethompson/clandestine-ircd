@@ -223,6 +223,16 @@ public:
 		evprov.Call(&Cap::EventListener::OnCapValueChange, cap);
 	}
 
+	Ext GetCapMask(User* user) const override
+	{
+		return capext.Get(user);
+	}
+
+	void SetCapMask(User* user, Ext mask) override
+	{
+		capext.Set(user, mask);
+	}
+
 	Protocol GetProtocol(LocalUser* user) const
 	{
 		return ((capext.Get(user) & CAP_302_BIT) ? CAP_302 : CAP_LEGACY);

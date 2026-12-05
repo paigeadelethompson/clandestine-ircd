@@ -28,6 +28,7 @@
 #include "modules/ircv3_servertime.h"
 #include "modules/server.h"
 #include "numerichelper.h"
+#include "modules/chanhistory.h"
 
 using HistoryTagMap = insp::flat_map<std::string, std::string>;
 
@@ -189,16 +190,36 @@ private:
 		}
 	}
 
-	void SendHistory(LocalUser* user, Channel* channel, HistoryList* list)
+	void SendHistory(LocalUser* user, Channel* channel, HistoryList* list, time_t since = 0, size_t maxlines = 0)
 	{
+		if (since || maxlines)
+		{
+			size_t count = 0;
+			for (const auto& item : list->lines)
+			{
+				if (!since || item.ts >= since)
+					count++;
+			}
+			if (!count)
+				return;
+			if (maxlines && count > maxlines)
+				count = maxlines;
+		}
+
 		if (batchmanager)
 		{
 			batchmanager->Start(batch);
 			batch.GetBatchStartMessage().PushParamRef(channel->name);
 		}
 
+		size_t sent = 0;
 		for (auto& item : list->lines)
 		{
+			if (since && item.ts < since)
+				continue;
+			if (maxlines && sent >= maxlines)
+				break;
+
 			ClientProtocol::Messages::Privmsg msg(ClientProtocol::Messages::Privmsg::nocopy, item.sourcemask, channel, item.text, item.type);
 			for (auto& [tagname, tagvalue] : item.tags)
 				AddTag(msg, tagname, tagvalue);
@@ -206,11 +227,33 @@ private:
 				servertimemanager->Set(msg, item.ts);
 			batch.AddToBatch(msg);
 			user->Send(ServerInstance->GetRFCEvents().privmsg, msg);
+			sent++;
 		}
 
 		if (batchmanager)
 			batchmanager->End(batch);
 	}
+
+	class ChanHistoryAPIImpl final
+		: public ChanHistory::APIBase
+	{
+	private:
+		ModuleChanHistory& parent;
+
+	public:
+		ChanHistoryAPIImpl(const WeakModulePtr& mod, ModuleChanHistory& Parent)
+			: ChanHistory::APIBase(mod)
+			, parent(Parent)
+		{
+		}
+
+		void Replay(LocalUser* user, Channel* chan, time_t since, size_t maxlines) override
+		{
+			parent.Replay(user, chan, since, maxlines);
+		}
+	};
+
+	ChanHistoryAPIImpl api;
 
 public:
 	ModuleChanHistory()
@@ -224,7 +267,23 @@ public:
 		, batch("chathistory")
 		, servertimemanager(weak_from_this())
 		, tagevent(weak_from_this())
+		, api(weak_from_this(), *this)
 	{
+	}
+
+	void Replay(LocalUser* user, Channel* chan, time_t since, size_t maxlines)
+	{
+		if (!user || !chan)
+			return;
+		if (user->IsModeSet(botmode) && !sendtobots)
+			return;
+		if (user->IsModeSet(nohistorymode))
+			return;
+
+		HistoryList* list = historymode.ext.Get(chan);
+		if (!list || !list->Prune())
+			return;
+		SendHistory(user, chan, list, since, maxlines);
 	}
 
 	void ReadConfig(ConfigStatus& status) override

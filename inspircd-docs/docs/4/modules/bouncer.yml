@@ -1,0 +1,88 @@
+name: bouncer
+
+description: |-
+  This module implements an always-on bouncer for users who are logged in to an account. When a user's connection is lost the user is detached from their socket but remains present on the network: they do not quit, part channels, or lose their nick, channels, modes, or account state. When the user reconnects and logs in to the same account their new connection is reattached to the existing session and any channel history missed while they were detached is replayed.
+
+  Detached sessions are tracked per account on the local server. The `bouncer-always-on` user metadata extension controls whether a session may detach; it can be set by services with `METADATA` or by the `/BOUNCER ENABLE` command. The `users/flood/no-throttle` and `users/flood/no-fakelag` privileges are unrelated to this module.
+
+  !!! warning ""
+      Detached state is local to the server holding the session. A user who reconnects to a different server on the network will not be reattached and the detached session will expire after `<bouncer:timeout>`. Private message history is not replayed; only channel history provided by the [chanhistory](/4/modules/chanhistory) module is.
+
+configuration:
+- name: bouncer
+  description: |-
+    The `<bouncer>` tag defines settings about how the bouncer module should behave. This tag can only be defined once.
+  attributes:
+  - name: historylines
+    type: Number
+    required: false
+    default: '0'
+    description: |-
+      The maximum number of history lines to replay when reattaching. Set to 0 to use the channel history limit.
+  - name: maxdetached
+    type: Number
+    required: false
+    default: '100'
+    description: |-
+      The maximum number of detached sessions that can exist at once.
+  - name: quitmessage
+    type: Text
+    required: false
+    default: Bouncer session expired
+    description: |-
+      The quit message used when a detached session expires.
+  - name: requireaccount
+    type: Boolean
+    required: false
+    default: 'Yes'
+    description: |-
+      Whether users must be logged in to an account to be detached.
+  - name: timeout
+    type: Duration
+    required: false
+    default: 30m
+    description: |-
+      The amount of time a session can remain detached before it is removed.
+  details: ""
+  example: |-
+    ```xml
+    <bouncer timeout="30m"
+             maxdetached="100"
+             quitmessage="Bouncer session expired"
+             requireaccount="yes"
+             historylines="0">
+    ```
+
+- name: connect
+  description: |-
+    This module extends [the core `<connect>` tags](/4/configuration#connect) with the following fields:
+  extends: true
+  attributes:
+  - name: bouncermaxdetached
+    type: Number
+    required: false
+    default: null
+    description: |-
+      The maximum number of detached sessions for this connect class. Defaults to `<bouncer:maxdetached>`; the global limit is also enforced.
+  - name: bouncertimeout
+    type: Duration
+    required: false
+    default: null
+    description: |-
+      The amount of time a session from this connect class can remain detached. Defaults to `<bouncer:timeout>`.
+  details: ""
+  example: |-
+    ```xml
+    <connect name="BNC"
+             ...
+             bouncertimeout="7d"
+             bouncermaxdetached="5">
+    ```
+
+commands:
+- name: BOUNCER
+  param_count: 1-2
+  oper_only: true
+  syntax: <ENABLE|DISABLE|STATUS|QUIT|REATTACH> [<nick>]
+  description: |-
+    Manages always-on bouncer sessions. `ENABLE` and `DISABLE` toggle the `bouncer-always-on` metadata for the calling user. `STATUS` shows the state of the calling user or the specified nick. `QUIT` forcibly ends a detached or attached session. `REATTACH` moves the calling user's connection onto the detached session of the specified nick.
